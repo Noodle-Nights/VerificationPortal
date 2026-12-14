@@ -75,6 +75,12 @@ Schedule a quiet period. Restarting clears pending documents, review status and 
 3. Review access logs and upstream retention policies. Older URLs could include verification codes or OAuth parameters. Restrict access to existing logs and handle them under your retention policy. Disable CDN caching, request-body logging and debug tracing on the portal.
 4. From the checkout, run `npm --cache .npm-cache ci --omit=dev --ignore-scripts` and `npm --cache .npm-cache test --ignore-scripts` as `nodeapp`. The deployment workflow uses the same checkout-local cache because older hosts created the account without a home directory. Keep optional dependencies enabled for sharp. Validate nginx, reload systemd and restart the portal. Confirm the full staff flow with a synthetic image.
 
+### Troubleshooting HTTP 400 on the homepage
+
+Set `NODE_ENV=production` and `DISCORD_REDIRECT_URI=https://verify.noodlenights.com/auth/discord/callback` in the server's `.env` for this deployment. Older systemd units read the mode directly from that file. An HTTPS callback now also enables production protections. Restart `verification-portal` after changing its environment. A restart clears in-memory submissions and sessions.
+
+Check `journalctl -u verification-portal -n 50 --no-pager` for rejected host or HTTPS checks. The app logs each reason once per process. The nginx access log format in this repository records `upstream=400` when the app returns 400. Such responses can leave the nginx error log empty. The deployment job checks the homepage on loopback with the expected proxy headers after restart. Check the public URL separately to verify nginx and Cloudflare.
+
 ### New host
 
 [hetzner-cloud-init.yaml](hetzner-cloud-init.yaml) provisions AlmaLinux 10 using distribution packages, creates `nodeapp` and installs the systemd unit. Finish configuring the host before enabling either service.

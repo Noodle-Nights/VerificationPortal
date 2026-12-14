@@ -35,8 +35,17 @@ jobs:
           npm_as_nodeapp ci --omit=dev --ignore-scripts --no-audit
           npm_as_nodeapp test --ignore-scripts
 
-      - name: Restart service
+      - name: Restart service and check the portal homepage
         run: |
+          set -euo pipefail
           sudo systemctl restart verification-portal
           sleep 3
           sudo systemctl is-active --quiet verification-portal
+          # Match the headers nginx forwards. A running process can still reject the public host.
+          status=$(curl --silent --show-error --noproxy '*' --max-time 5 --output /dev/null \
+            --write-out '%{http_code}' --header 'Host: verify.noodlenights.com' \
+            --header 'X-Forwarded-Proto: https' http://127.0.0.1:3000/)
+          if [[ "$status" != 200 ]]; then
+            echo "::error::Portal homepage returned HTTP $status. Check the verification-portal journal and the configured public host."
+            exit 1
+          fi
