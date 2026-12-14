@@ -5,22 +5,33 @@ on:
     branches:
       - main
 
+permissions: {}
+concurrency:
+  group: production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: Deploy
     runs-on: self-hosted
+    timeout-minutes: 10
 
     steps:
-      - name: Pull latest code
+      - name: Verify the triggering commit is still the tip of main
         run: |
-          set -e
-          sudo runuser -u nodeapp -- git -C /opt/secure-id-process fetch origin
-          sudo runuser -u nodeapp -- git -C /opt/secure-id-process reset --hard origin/main
+          set -euo pipefail
+          sudo runuser -u nodeapp -- git -C /opt/secure-id-process fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "$(sudo runuser -u nodeapp -- git -C /opt/secure-id-process rev-parse origin/main)" = "$GITHUB_SHA"
+          sudo runuser -u nodeapp -- git -C /opt/secure-id-process reset --hard "$GITHUB_SHA"
 
-      - name: Install dependencies
-        run: sudo runuser -u nodeapp -- npm --prefix /opt/secure-id-process install --omit=dev
+      - name: Install locked dependencies and run the security tests
+        run: |
+          set -euo pipefail
+          sudo runuser -u nodeapp -- npm --prefix /opt/secure-id-process ci --omit=dev --ignore-scripts --no-audit
+          sudo runuser -u nodeapp -- npm --prefix /opt/secure-id-process test --ignore-scripts
 
       - name: Restart service
         run: |
           sudo systemctl restart verification-portal
-          sudo systemctl is-active --quiet verification-portal && echo "Service is running" || (echo "Service failed to start" && exit 1)
+          sleep 3
+          sudo systemctl is-active --quiet verification-portal

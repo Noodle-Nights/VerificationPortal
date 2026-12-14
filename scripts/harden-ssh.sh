@@ -7,8 +7,8 @@
 
 set -euo pipefail
 
-SSHD_CONFIG="/etc/ssh/sshd_config"
-BACKUP="${SSHD_CONFIG}.bak.$(date +%Y%m%d%H%M%S)"
+umask 077
+DROPIN="/etc/ssh/sshd_config.d/00-portal.conf"
 
 # ── Sanity checks ─────────────────────────────────────────────────────────────
 if [[ $EUID -ne 0 ]]; then
@@ -16,25 +16,37 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-if [[ ! -f /root/.ssh/authorized_keys ]] || [[ ! -s /root/.ssh/authorized_keys ]]; then
+if ! ssh-keygen -l -f /root/.ssh/authorized_keys >/dev/null 2>&1; then
   echo "ERROR: /root/.ssh/authorized_keys is missing or empty."
   echo "       Add your public key before running this script or you will be locked out."
   exit 1
 fi
 
-# ── Backup ────────────────────────────────────────────────────────────────────
-cp "$SSHD_CONFIG" "$BACKUP"
-echo "Backed up sshd_config → $BACKUP"
+# OpenSSH normally takes the first setting it sees. Use an early drop-in
+# and check the effective policy before reloading the daemon.
+sshd -t
+backup=$(mktemp -d /etc/ssh/portal-backup.XXXXXXXX)
+if [[ -f "$DROPIN" ]]; then
+  cp -a "$DROPIN" "$backup/previous"
+fi
 
-# ── Apply hardened config (drop-in override) ──────────────────────────────────
-# Writing to /etc/ssh/sshd_config.d/ keeps the main file untouched and
-# survives openssh package updates on AlmaLinux 9/10.
-DROPIN="/etc/ssh/sshd_config.d/99-hardened.conf"
+rollback() {
+  if [[ -f "$backup/previous" ]]; then
+    mv -f "$backup/previous" "$DROPIN"
+  else
+    rm -f "$DROPIN"
+  fi
+  rm -f "$backup/new"
+  rmdir "$backup"
+  echo "Restored previous SSH configuration." >&2
+}
+trap rollback EXIT
 
-cat > "$DROPIN" << 'EOF'
+cat > "$backup/new" << 'EOF'
 # ── Authentication ────────────────────────────────────────────────────────────
 PermitRootLogin             prohibit-password   # key-only root; no password
 PubkeyAuthentication        yes
+AuthenticationMethods       publickey
 AuthorizedKeysFile          .ssh/authorized_keys
 PasswordAuthentication      no
 PermitEmptyPasswords        no
@@ -57,10 +69,6 @@ ClientAliveInterval         300                 # send keepalive every 5 min
 ClientAliveCountMax         2                   # disconnect after 2 missed keepalives
 TCPKeepAlive                no                  # rely on ClientAlive, not TCP-level keepalive
 
-# ── Subsystems ────────────────────────────────────────────────────────────────
-# SFTP kept — comment out if not needed
-Subsystem sftp /usr/libexec/openssh/sftp-server
-
 # ── Crypto (OpenSSH 9.x defaults on AlmaLinux 10 are already good; explicit for auditability) ──
 KexAlgorithms               sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group18-sha512,diffie-hellman-group16-sha512
 Ciphers                     chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com
@@ -69,6 +77,7 @@ HostKeyAlgorithms           ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-512,
 
 # ── Misc ──────────────────────────────────────────────────────────────────────
 X11Forwarding               no
+DisableForwarding           yes
 AllowAgentForwarding        no
 AllowTcpForwarding          no
 PermitTunnel                no
@@ -76,35 +85,28 @@ PrintLastLog                yes
 Banner                      none
 EOF
 
-# ── Patch main sshd_config — override any explicit values set after the Include ──
-# AlmaLinux 10 sets PermitRootLogin yes explicitly after the Include line;
-# first-match-wins means it would override our drop-in.
-sed -i 's/^PermitRootLogin yes/PermitRootLogin prohibit-password/' "$SSHD_CONFIG"
-sed -i 's/^PasswordAuthentication yes/PasswordAuthentication no/'  "$SSHD_CONFIG"
-
-# ── Disable conflicting drop-ins from other packages ─────────────────────────
-# RHEL/AlmaLinux may ship drop-ins (e.g. 50-redhat.conf) that set
-# PasswordAuthentication yes before our 99-hardened.conf is loaded.
-for f in /etc/ssh/sshd_config.d/*.conf; do
-  [[ "$f" == "$DROPIN" ]] && continue
-  if grep -q "^PasswordAuthentication yes" "$f" 2>/dev/null; then
-    sed -i 's/^PasswordAuthentication yes/PasswordAuthentication no/' "$f"
-    echo "Patched $f"
+mv -f "$backup/new" "$DROPIN"
+restorecon "$DROPIN"
+sshd -t
+for user in root nodeapp; do
+  effective=$(sshd -T -C "user=$user,host=localhost,addr=127.0.0.1")
+  for required in 'authenticationmethods publickey' 'pubkeyauthentication yes' \
+      'passwordauthentication no' 'kbdinteractiveauthentication no' 'disableforwarding yes'; do
+    if ! grep -Fxq "$required" <<< "$effective"; then
+      echo "Conflicting SSH policy for $user. Expected $required." >&2
+      exit 1
+    fi
+  done
+  if [[ "$user" == root ]]; then
+    grep -Eq '^permitrootlogin (without-password|prohibit-password)$' <<< "$effective"
+    grep -Fxq 'authorizedkeysfile .ssh/authorized_keys' <<< "$effective"
   fi
 done
 
-echo "Written $DROPIN"
-
-# ── Validate & reload ─────────────────────────────────────────────────────────
-echo "Validating sshd config…"
-if ! sshd -t; then
-  echo "ERROR: sshd config validation failed. Reverting drop-in." >&2
-  rm -f "$DROPIN"
-  exit 1
-fi
-
-echo "Restarting sshd…"
-systemctl restart sshd
+systemctl reload sshd
+trap - EXIT
+rm -f "$backup/previous"
+rmdir "$backup"
 
 echo ""
 echo "Done. SSH is hardened:"

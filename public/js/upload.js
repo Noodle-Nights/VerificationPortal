@@ -24,6 +24,16 @@ let expiryTimerInterval = null;
 let pollInterval = null;
 let currentHash = null;
 
+window.addEventListener('pagehide', () => {
+  clearInterval(pollInterval);
+  clearInterval(expiryTimerInterval);
+  fileInput.value = statusInput.value = dropText.textContent = '';
+  currentHash = null;
+  clearNode(hashDisplay);
+  clearNode(statusResult);
+});
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+
 // ─── Status form submit — normalise UUID to lowercase ───────────────────────
 statusForm.addEventListener('submit', (e) => {
   e.preventDefault();
@@ -71,7 +81,9 @@ uploadForm.addEventListener('submit', async (e) => {
   formData.append('idImage', fileInput.files[0]);
 
   try {
-    const res  = await fetch('/api/upload', { method: 'POST', body: formData });
+    const res = await fetch('/api/upload', {
+      method: 'POST', headers: { 'X-Portal-Request': '1' }, body: formData,
+    });
     const data = await res.json();
 
     if (!res.ok) {
@@ -80,6 +92,7 @@ uploadForm.addEventListener('submit', async (e) => {
       return;
     }
 
+    fileInput.value = dropText.textContent = '';
     currentHash = data.hash;
     renderHashDisplay(data.hash);
     startExpiryCountdown(data.expiresAt);
@@ -182,7 +195,11 @@ function startPoll(hash) {
 // ─── Status check form ────────────────────────────────────────────────────────
 async function checkStatus(hash) {
   try {
-    const res  = await fetch(`/api/status/${encodeURIComponent(hash)}`);
+    const res = await fetch('/api/status', {
+      method: 'POST',
+      headers: { 'X-Portal-Request': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hash }),
+    });
     const data = await res.json();
     renderStatus(res.status, data, hash);
   } catch {
@@ -194,11 +211,13 @@ function renderStatus(httpStatus, data, hash) {
   if (httpStatus === 400) { renderStatusText('error', 'Invalid code format. Expected a UUID (e.g. xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).'); return; }
 
   if (httpStatus === 404 || data.status === 'not_found') {
+    if (hash === currentHash) clearInterval(pollInterval);
     renderStatusText('not-found',
       'Code not found — it may have expired after 24 hours or been entered incorrectly.');
     return;
   }
 
+  if (httpStatus !== 200) { renderStatusText('error', data.error || 'Unable to check status.'); return; }
   const s = data.status;
 
   if (s === 'pending') {
@@ -209,16 +228,20 @@ function renderStatus(httpStatus, data, hash) {
       `Your document is in the queue. Share your code (${hash}) with a staff member via Discord DM. ${expiresIn}`);
     setStep(2);
   } else if (s === 'reviewing') {
-    renderStatusRich('reviewing', '👁', 'Being reviewed now',
-      'A staff member is currently viewing your document. It will be permanently destroyed once they finish.');
+    renderStatusRich('reviewing', '👁', 'Review in progress',
+      'A staff member has claimed your document. They can open the image once.');
+    if (hash === currentHash) startExpiryCountdown(data.expiresAt);
     setStep(3);
-    clearInterval(pollInterval);
   } else if (s === 'reviewed') {
     const when = data.reviewedAt ? new Date(data.reviewedAt).toLocaleTimeString() : '';
     renderStatusRich('reviewed', '✅', 'Review complete',
-      `Your document was reviewed${when ? ' at ' + when : ''}. Check with the staff member for their decision. The document has been permanently destroyed.`);
+      `Your document was reviewed${when ? ' at ' + when : ''}. Check with the staff member for their decision. The image is no longer available.`);
     setStep(3);
-    clearInterval(pollInterval);
+    if (hash === currentHash) {
+      clearInterval(pollInterval);
+      clearInterval(expiryTimerInterval);
+      document.getElementById('expiryBanner').hidden = true;
+    }
   }
 }
 

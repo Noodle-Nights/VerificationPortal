@@ -25,25 +25,6 @@
 
   <main>
 
-    <!-- ── State 1: Login ──────────────────────────────────────────── -->
-    <div class="card card-center" id="loginState" hidden>
-      <div class="card-icon">🛡️</div>
-      <h1>Staff Access</h1>
-      <p class="subtitle">
-        Sign in with Discord to access the verification portal.<br>
-        You must be a member of the authorised server and hold the required role.
-      </p>
-
-      <a href="/auth/discord" class="btn btn-discord" id="discordLoginBtn">
-        <svg class="discord-logo" viewBox="0 0 127.14 96.36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <path d="M107.7,8.07A105.15,105.15,0,0,0,81.47,0a72.06,72.06,0,0,0-3.36,6.83A97.68,97.68,0,0,0,49,6.83,72.37,72.37,0,0,0,45.64,0,105.89,105.89,0,0,0,19.39,8.09C2.79,32.65-1.71,56.6.54,80.21h0A105.73,105.73,0,0,0,32.71,96.36,77.7,77.7,0,0,0,39.6,85.25a68.42,68.42,0,0,1-10.85-5.18c.91-.66,1.8-1.34,2.66-2a75.57,75.57,0,0,0,64.32,0c.87.71,1.76,1.39,2.66,2a68.68,68.68,0,0,1-10.87,5.19,77,77,0,0,0,6.89,11.1A105.25,105.25,0,0,0,126.6,80.22h0C129.24,52.84,122.09,29.11,107.7,8.07ZM42.45,65.69C36.18,65.69,31,60,31,53s5-12.74,11.43-12.74S54,46,53.89,53,48.84,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.25,60,73.25,53s5-12.74,11.44-12.74S96.23,46,96.12,53,91.08,65.69,84.69,65.69Z" fill="currentColor"/>
-        </svg>
-        Sign in with Discord
-      </a>
-
-      <div class="login-error" id="loginError" hidden></div>
-    </div>
-
     <!-- ── State 2: Hash lookup ────────────────────────────────────── -->
     <div class="card" id="lookupState" hidden>
 
@@ -52,7 +33,7 @@
       <p class="subtitle">
         Ask the user for their <strong>verification code</strong> (shared via Discord DM).
         Enter it below to claim and view their document.
-        You are the only person who will see it — the code is then permanently destroyed.
+        Only this session can retrieve the image after you claim it.
       </p>
 
       <form id="lookupForm">
@@ -85,8 +66,8 @@
         <p>You are about to view a sensitive identity document. Please read carefully:</p>
         <ul class="warning-list">
           <li><strong>This document can only be viewed once.</strong> Once you confirm, it cannot be re-opened.</li>
-          <li>A <strong>15-minute timer</strong> will begin the moment you click confirm.</li>
-          <li>The document is <strong>permanently and irreversibly destroyed</strong> when you click Done or when the timer expires — whichever comes first.</li>
+          <li>You have up to <strong>15 minutes from lookup</strong>. The review ends sooner if the upload or session expires. Cancelling leaves the code claimed.</li>
+          <li>The server discards the image after transfer. Done closes your viewer and records the review.</li>
           <li>Do not share your screen or take screenshots during review.</li>
           <li>Only verify that the date of birth shows the person is 18 or older.</li>
         </ul>
@@ -104,7 +85,7 @@
       <div class="viewer-topbar">
         <h2>Review Document</h2>
         <div class="timer-block" id="timerBlock">
-          <span class="timer-label">Auto-destroys in</span>
+          <span class="timer-label">View closes in</span>
           <span class="timer-display" id="timerDisplay">15:00</span>
         </div>
       </div>
@@ -116,7 +97,7 @@
           Review the date of birth only. Notify the user of the outcome via Discord.
         </p>
         <button class="btn btn-done" id="doneBtn">
-          Mark as Done — Destroy Document
+          Mark as Done — Close Document
         </button>
         <p class="hint" id="doneConfirmHint" hidden>
           Click again within 3 seconds to confirm. This cannot be undone.
@@ -127,10 +108,9 @@
     <!-- ── State 5: Done confirmation ─────────────────────────────── -->
     <div class="card card-center card-success" id="doneState" hidden>
       <div class="card-icon">✅</div>
-      <h1>Document Destroyed</h1>
+      <h1>Review Complete</h1>
       <p class="subtitle">
-        The document has been permanently wiped from memory.
-        Nothing was written to disk at any point.
+        The image is closed and the server has recorded your review.
       </p>
       <p class="subtitle">
         Notify the user of your decision via Discord.

@@ -1,4 +1,12 @@
 node_modules/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.cast
+*.heapsnapshot
+core
+core.*
 *.log
 npm-debug.log*
