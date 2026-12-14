@@ -173,12 +173,14 @@ test('invalid issuer, ambiguous callbacks and malformed token responses fail clo
 });
 
 test('production requires HTTPS, correct host, configured credentials and a host-only secure cookie', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
   const production = { ...env, NODE_ENV: 'production' };
   assert.throws(() => createApp(production), /Production requires/);
   production.DISCORD_REDIRECT_URI = 'https://127.0.0.1/auth/discord/callback';
   assert.throws(() => createApp({ ...production, SESSION_SECRET: 'short' }), /Production requires/);
   const { base, request } = await fixture(t, production);
   assert.equal((await request('/auth/discord')).status, 400);
+  assert.match(warn.mock.calls[0].arguments[0], /X-Forwarded-Proto/);
   const response = await proxyGet(base, '/auth/discord', '127.0.0.1');
   assert.equal(response.statusCode, 302);
   const [cookie] = response.headers['set-cookie'];
@@ -187,6 +189,7 @@ test('production requires HTTPS, correct host, configured credentials and a host
 });
 
 test('a configured HTTPS callback applies production protections even on older service units', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
   const host = 'verify.noodlenights.com';
   const config = { ...env, DISCORD_REDIRECT_URI: 'https://' + host + '/auth/discord/callback' };
   for (const NODE_ENV of [undefined, 'development', 'production']) {
@@ -203,13 +206,18 @@ test('a configured HTTPS callback applies production protections even on older s
     const login = await proxyGet(base, '/auth/discord', host);
     assert.match(login.headers['set-cookie'][0], /^__Host-sid=.+HttpOnly; Secure; SameSite=Lax/);
   }
+  // Two distinct rejection reasons per instance, without logging request data.
+  assert.equal(warn.mock.callCount(), 6);
+  assert.doesNotMatch(warn.mock.calls.map(call => call.arguments[0]).join(' '), /other\.invalid|:8080/);
   assert.throws(() => createApp({ ...config, SESSION_SECRET: '' }), /Production requires/);
 });
 
 test('forwarding headers alone cannot turn a local instance into a public portal', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
   const { base, request } = await fixture(t);
   assert.equal((await request('/')).status, 200);
   assert.equal((await proxyGet(base, '/', 'verify.noodlenights.com')).statusCode, 400);
+  assert.match(warn.mock.calls[0].arguments[0], /Development mode/);
 });
 
 test('sensitive POSTs reject cross-origin requests, missing headers and malformed input', async t => {
