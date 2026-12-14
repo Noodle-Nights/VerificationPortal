@@ -27,8 +27,13 @@ jobs:
       - name: Install locked dependencies and run the security tests
         run: |
           set -euo pipefail
-          sudo runuser -u nodeapp -- npm --prefix /opt/secure-id-process ci --omit=dev --ignore-scripts --no-audit
-          sudo runuser -u nodeapp -- npm --prefix /opt/secure-id-process test --ignore-scripts
+          # Older hosts created nodeapp without a home directory.
+          app_dir=/opt/secure-id-process
+          npm_as_nodeapp() {
+            sudo runuser -u nodeapp -- npm --prefix "$app_dir" --cache "$app_dir/.npm-cache" "$@"
+          }
+          npm_as_nodeapp ci --omit=dev --ignore-scripts --no-audit
+          npm_as_nodeapp test --ignore-scripts
 
       - name: Restart service
         run: |

@@ -73,7 +73,7 @@ Schedule a quiet period. Restarting clears pending documents, review status and 
 1. Check Node.js and the environment. Production startup requires valid Discord IDs, the client secret, an HTTPS callback ending in `/auth/discord/callback` and a signing secret of at least 32 characters. The proxy host must match the callback host.
 2. Install the updated [nginx virtual host](nginx.conf) and [systemd unit](hetzner-cloud-init.yaml) separately from the Git checkout. Existing machines do not rerun cloud-init. Check the service user, paths and certificate permissions first.
 3. Review access logs and upstream retention policies. Older URLs could include verification codes or OAuth parameters. Restrict access to existing logs and handle them under your retention policy. Disable CDN caching, request-body logging and debug tracing on the portal.
-4. Install and test the new release with `npm ci --omit=dev --ignore-scripts` and `npm test`. Keep optional dependencies enabled for sharp. Validate nginx, reload systemd and restart the portal. Confirm the full staff flow with a synthetic image.
+4. From the checkout, run `npm --cache .npm-cache ci --omit=dev --ignore-scripts` and `npm --cache .npm-cache test --ignore-scripts` as `nodeapp`. The deployment workflow uses the same checkout-local cache because older hosts created the account without a home directory. Keep optional dependencies enabled for sharp. Validate nginx, reload systemd and restart the portal. Confirm the full staff flow with a synthetic image.
 
 ### New host
 
