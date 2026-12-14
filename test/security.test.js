@@ -21,6 +21,14 @@ const userId = '423456789012345678';
 const portal = { 'X-Portal-Request': '1' };
 const json = { ...portal, 'Content-Type': 'application/json' };
 
+// Node's fetch sets Host from the URL. Simulate the local proxy with node:http.
+async function proxyGet(base, path, host, protocol = 'https') {
+  const headers = { host, 'x-forwarded-proto': protocol, 'x-forwarded-for': '192.0.2.10' };
+  const [response] = await once(http.get(base + path, { headers }), 'response');
+  response.resume();
+  return response;
+}
+
 async function fixture(t, config = env) {
   const discord = { id: userId, roles: [env.DISCORD_REQUIRED_ROLE_ID], revoked: [], exchanges: 0 };
   const app = createApp(config, async (url, opts) => {
@@ -171,14 +179,37 @@ test('production requires HTTPS, correct host, configured credentials and a host
   assert.throws(() => createApp({ ...production, SESSION_SECRET: 'short' }), /Production requires/);
   const { base, request } = await fixture(t, production);
   assert.equal((await request('/auth/discord')).status, 400);
-  const headers = { host: '127.0.0.1', 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.10' };
-  // Node's fetch sets Host from the URL. Simulate the proxy with node:http.
-  const [response] = await once(http.get(base + '/auth/discord', { headers }), 'response');
-  response.resume();
+  const response = await proxyGet(base, '/auth/discord', '127.0.0.1');
   assert.equal(response.statusCode, 302);
   const [cookie] = response.headers['set-cookie'];
   assert.match(cookie, /^__Host-sid=.+Path=\/;.*HttpOnly; Secure; SameSite=Lax/);
   assert.doesNotMatch(cookie, /Domain=/i);
+});
+
+test('a configured HTTPS callback applies production protections even on older service units', async t => {
+  const host = 'verify.noodlenights.com';
+  const config = { ...env, DISCORD_REDIRECT_URI: 'https://' + host + '/auth/discord/callback' };
+  for (const NODE_ENV of [undefined, 'development', 'production']) {
+    const { base } = await fixture(t, { ...config, NODE_ENV });
+    const landing = await proxyGet(base, '/', host);
+    assert.equal(landing.statusCode, 200);
+    assert.match(landing.headers['content-security-policy'], /upgrade-insecure-requests/);
+    assert.equal((await proxyGet(base, '/', 'VERIFY.noodlenights.com:443')).statusCode, 200);
+    assert.equal((await proxyGet(base, '/', host, 'http')).statusCode, 400);
+    assert.equal((await proxyGet(base, '/', host + ':8080')).statusCode, 400);
+    assert.equal((await proxyGet(base, '/', 'other.invalid')).statusCode, 400);
+    assert.equal((await proxyGet(base, '/staff', host)).headers.location, '/staff/login');
+    assert.equal((await proxyGet(base, '/api/staff/me', host)).statusCode, 401);
+    const login = await proxyGet(base, '/auth/discord', host);
+    assert.match(login.headers['set-cookie'][0], /^__Host-sid=.+HttpOnly; Secure; SameSite=Lax/);
+  }
+  assert.throws(() => createApp({ ...config, SESSION_SECRET: '' }), /Production requires/);
+});
+
+test('forwarding headers alone cannot turn a local instance into a public portal', async t => {
+  const { base, request } = await fixture(t);
+  assert.equal((await request('/')).status, 200);
+  assert.equal((await proxyGet(base, '/', 'verify.noodlenights.com')).statusCode, 400);
 });
 
 test('sensitive POSTs reject cross-origin requests, missing headers and malformed input', async t => {

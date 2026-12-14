@@ -29,9 +29,10 @@ function limiter(minutes, limit) {
 // protects browsers that omit Origin and Fetch Metadata.
 function checkRequest(req, res, next) {
   if (req.method !== 'POST') return next();
+  const origin = req.app.get('portalOrigin') || 'http://' + req.get('Host')?.toLowerCase();
   if (req.get('X-Portal-Request') !== '1'
       || (req.get('Sec-Fetch-Site') && req.get('Sec-Fetch-Site') !== 'same-origin')
-      || (req.get('Origin') && req.get('Origin') !== req.protocol + '://' + req.get('Host'))) {
+      || (req.get('Origin') && req.get('Origin') !== origin)) {
     return res.status(403).json({ error: 'Only same-origin portal requests are accepted.' });
   }
   next();
@@ -39,14 +40,22 @@ function checkRequest(req, res, next) {
 
 function createApp(env = process.env, discordFetch = fetch) {
   const app = express();
-  const production = env.NODE_ENV === 'production';
+  const redirect = URL.canParse(env.DISCORD_REDIRECT_URI) ? new URL(env.DISCORD_REDIRECT_URI) : null;
+  // Older service units take NODE_ENV from .env. An HTTPS callback must always
+  // enable the entire production policy, including secure cookies and validation.
+  // Only trusted startup configuration decides the mode.
+  const production = env.NODE_ENV?.trim().toLowerCase() === 'production' || redirect?.protocol === 'https:';
   const gitHash = buildId();
   const documents = createDocuments();
   const parseJson = express.json({ limit: '1kb', inflate: false });
 
   app.set('query parser', 'simple');
   app.disable('etag');
-  if (production) app.set('trust proxy', 'loopback');
+  if (production) {
+    app.set('env', 'production');
+    app.set('trust proxy', 'loopback');
+    app.set('portalOrigin', redirect?.origin);
+  }
 
   app.use(helmet({
     contentSecurityPolicy: {
@@ -62,14 +71,25 @@ function createApp(env = process.env, discordFetch = fetch) {
     strictTransportSecurity: production,
   }));
 
-  const productionHost = production && URL.canParse(env.DISCORD_REDIRECT_URI)
-    ? new URL(env.DISCORD_REDIRECT_URI).host : null;
+  // Log each configuration problem once without recording URLs, codes or raw headers.
+  const reported = new Set();
+  function rejectRequest(res, reason) {
+    if (!reported.has(reason)) {
+      reported.add(reason);
+      console.warn('Portal returned HTTP 400. ' + reason);
+    }
+    return res.sendStatus(400);
+  }
   app.use((req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
+    const host = req.get('Host')?.toLowerCase();
     if (production) {
-      if (!req.secure || req.get('Host') !== productionHost) return res.sendStatus(400);
-    } else if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.get('Host'))) {
-      return res.sendStatus(400);
+      if (!req.secure) return rejectRequest(res, 'Expected HTTPS from the local proxy. Check X-Forwarded-Proto.');
+      if (host !== redirect.host && (redirect.port || host !== redirect.host + ':443')) {
+        return rejectRequest(res, 'The proxy Host must match DISCORD_REDIRECT_URI.');
+      }
+    } else if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+      return rejectRequest(res, 'Development mode accepts local hosts only. Check NODE_ENV and DISCORD_REDIRECT_URI.');
     }
     next();
   });
@@ -88,7 +108,7 @@ function createApp(env = process.env, discordFetch = fetch) {
   app.post('/api/status', checkRequest, limiter(5, 40), parseJson, documents.readHash, documents.status);
 
   const sessions = configureAuth(app, {
-    env, discordFetch, documents, authLimiter: limiter(15, 25), staffLimiter: limiter(5, 30),
+    env, redirect, production, discordFetch, documents, authLimiter: limiter(15, 25), staffLimiter: limiter(5, 30),
     checkRequest, parseJson,
   });
   const sweep = setInterval(sessions.prune, 30_000).unref();
@@ -117,6 +137,9 @@ if (require.main === module) {
   require('dotenv').config();
   const port = Number(process.env.PORT || 3000);
   const app = createApp();
+  if (app.get('portalOrigin') && process.env.NODE_ENV !== 'production') {
+    console.warn('HTTPS callback enabled production protections. Set NODE_ENV=production in the service environment.');
+  }
   const server = app.listen(port, '127.0.0.1', () => {
     console.log('Verification portal listening on 127.0.0.1:' + port);
   });

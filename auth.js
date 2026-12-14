@@ -56,13 +56,11 @@ class SessionStore extends session.Store {
   }
 }
 
-function configureAuth(app, { env, discordFetch, documents, authLimiter, staffLimiter, checkRequest, parseJson }) {
-  const production = env.NODE_ENV === 'production';
+function configureAuth(app, { env, redirect, production, discordFetch, documents, authLimiter, staffLimiter, checkRequest, parseJson }) {
   const clientId = env.DISCORD_CLIENT_ID;
   const secret = env.DISCORD_CLIENT_SECRET;
   const guild = env.DISCORD_GUILD_ID;
   const role = env.DISCORD_REQUIRED_ROLE_ID;
-  const redirect = URL.canParse(env.DISCORD_REDIRECT_URI) && new URL(env.DISCORD_REDIRECT_URI);
   const configured = snowflake(clientId) && secret?.trim() && snowflake(guild) && snowflake(role)
     && guild !== role && redirect?.pathname === '/auth/discord/callback'
     && !redirect.username && !redirect.password && !redirect.search && !redirect.hash
